@@ -1,0 +1,44 @@
+{
+  "name": "online-election-system",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ระบบเลือกตั้งออนไลน์ (e-Voting) — monorepo (apps/api NestJS, apps/web Next.js, packages/*)",
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=9"
+  },
+  "packageManager": "pnpm@9.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:unit": "vitest run --project unit",
+    "test:int": "vitest run --project integration",
+    "test:pbt": "vitest run --project pbt",
+    "test:e2e": "playwright test",
+    "test:cov": "vitest run --coverage",
+    "dev": "turbo run dev",
+    "dev:infra": "bash scripts/dev.sh",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,yaml,yml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,json,md,yaml,yml}\""
+  },
+  "devDependencies": {
+    "@election/eslint-config": "workspace:*",
+    "@playwright/test": "1.44.1",
+    "@prisma/client": "5.14.0",
+    "@testcontainers/postgresql": "10.9.0",
+    "@types/node": "20.12.12",
+    "@vitest/coverage-v8": "1.6.0",
+    "eslint": "8.57.0",
+    "fast-check": "3.19.0",
+    "prettier": "3.2.5",
+    "prisma": "5.14.0",
+    "testcontainers": "10.9.0",
+    "tsx": "4.10.5",
+    "turbo": "1.13.3",
+    "typescript": "5.4.5",
+    "vitest": "1.6.0"
+  }
+}

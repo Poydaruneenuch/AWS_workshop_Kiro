@@ -1,0 +1,515 @@
+// Prisma schema — online-election-system (foundation shared kernel + cross-cutting)
+//
+// Scope (task 4.1): shared kernel entities (Voter, District, UserAccount/Role)
+// and cross-cutting tables (AuditEntry append-only, OutboxEvent). Domain-unit
+// entities are added by their own units, referencing this shared kernel.
+//
+// Clean Architecture note: these are *persistence* models (infrastructure
+// layer). Domain entities / value objects are separate types, mapped through
+// repository adapters. Model/field identifiers intentionally match Prisma's
+// default (quoted) naming so the hand-written initial migration mirrors what
+// `prisma migrate dev` would generate (no drift).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// RBAC roles. Voters authenticate via Digital ID (OIDC) sessions and do not
+/// own a UserAccount; EC_ADMIN / OBSERVER do. PUBLIC is the unauthenticated
+/// baseline used by authorization checks.
+enum Role {
+  VOTER
+  EC_ADMIN
+  OBSERVER
+  PUBLIC
+}
+
+/// Lifecycle status of a staff/observer account.
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+/// Who/what triggered an audited action.
+enum ActorType {
+  VOTER
+  EC_ADMIN
+  OBSERVER
+  SYSTEM
+}
+
+/// เขตเลือกตั้ง — the 50 districts of Bangkok.
+model District {
+  code                String               @id
+  name                String
+  /// Number of สก. seats electable in this district (1–3; enforced in domain).
+  seatCount           Int
+  voters              Voter[]
+  /// COUNCIL candidates standing in this district (election-admin unit).
+  candidates          Candidate[]
+  /// Online registrations snapshotting this district (voter-registration unit).
+  onlineRegistrations OnlineRegistration[]
+  /// Ballot sessions snapshotting this district (ballot-voting unit).
+  ballotSessions      BallotSession[]
+}
+
+/// Reference identity of an eligible voter. Stores only a salted hash of the
+/// national id plus district reference (PDPA: no unnecessary personal data),
+/// and is never linked to vote content (system-level unlinkability).
+model Voter {
+  id                  String               @id @default(uuid()) @db.Uuid
+  nationalIdHash      String               @unique
+  districtCode        String
+  district            District             @relation(fields: [districtCode], references: [code])
+  createdAt           DateTime             @default(now())
+  /// Advance online registrations (voter-registration unit).
+  onlineRegistrations OnlineRegistration[]
+  /// Vote-cast statuses (voter-registration unit).
+  voteCastStatuses    VoteCastStatus[]
+  /// Ballot sessions (ballot-voting unit).
+  ballotSessions      BallotSession[]
+
+  @@index([districtCode])
+}
+
+/// Staff / observer account bound to an OIDC subject, with an RBAC role.
+model UserAccount {
+  id        String     @id @default(uuid()) @db.Uuid
+  subject   String     @unique
+  role      Role
+  status    UserStatus
+  createdAt DateTime   @default(now())
+
+  @@index([role])
+}
+
+/// Append-only audit log with a tamper-evident hash chain
+/// (entryHash = hash(prevHash + payload)). UPDATE/DELETE are rejected at the
+/// database level by a trigger added in the initial migration.
+model AuditEntry {
+  id         BigInt    @id @default(autoincrement())
+  occurredAt DateTime  @default(now())
+  actorType  ActorType
+  action     String
+  entityRef  String?
+  prevHash   String
+  entryHash  String
+  metadata   Json?
+
+  @@index([occurredAt])
+  @@index([action])
+}
+
+/// Transactional outbox — domain events written atomically with the business
+/// write and later polled (publishedAt IS NULL) by the background dispatcher.
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventName   String
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt])
+}
+
+// ---------------------------------------------------------------------------
+// election-admin unit — Election configuration & poll scheduling
+// (added by unit `election-admin`, Phase 3; references the foundation shared
+// kernel `District`. data-model.md — Election, Candidate, PollSchedule.)
+// ---------------------------------------------------------------------------
+
+/// Kind of ballot a candidate stands on (GOVERNOR = ผู้ว่าฯ, COUNCIL = สก.).
+enum BallotType {
+  GOVERNOR
+  COUNCIL
+}
+
+/// Election lifecycle (DRAFT → CONFIGURED → ACTIVE → CLOSED; CLOSED terminal).
+enum ElectionStatus {
+  DRAFT
+  CONFIGURED
+  ACTIVE
+  CLOSED
+}
+
+/// Poll schedule lifecycle (SCHEDULED → OPEN ⇄ PAUSED → CLOSED; CLOSED terminal).
+enum PollScheduleState {
+  SCHEDULED
+  OPEN
+  PAUSED
+  CLOSED
+}
+
+/// An election event (e.g. "เลือกตั้งผู้ว่าฯ กทม. 2569"). Aggregate root owning
+/// its candidates and a single poll schedule. The domain `Election` aggregate is
+/// mapped here via the PrismaElectionRepository adapter.
+model Election {
+  id           String         @id @default(uuid()) @db.Uuid
+  name         String
+  status       ElectionStatus
+  createdAt    DateTime       @default(now())
+  candidates   Candidate[]
+  pollSchedule PollSchedule?
+
+  @@index([status])
+}
+
+/// A candidate standing on a ballot within an election. GOVERNOR candidates have
+/// `districtCode = null` (1 seat, all of Bangkok); COUNCIL candidates reference a
+/// District. Candidate number is unique within (election, ballotType, district).
+model Candidate {
+  id           String     @id @default(uuid()) @db.Uuid
+  electionId   String     @db.Uuid
+  election     Election   @relation(fields: [electionId], references: [id])
+  ballotType   BallotType
+  districtCode String?
+  district     District?  @relation(fields: [districtCode], references: [code])
+  number       Int
+  name         String
+  party        String?
+  photoUrl     String?
+
+  @@unique([electionId, ballotType, districtCode, number])
+  @@index([electionId, ballotType, districtCode])
+}
+
+/// The open/close window for an election's poll. One per election (unique FK).
+/// `closeAt` may only be extended forward (monotonic — enforced in the domain).
+model PollSchedule {
+  id         String            @id @default(uuid()) @db.Uuid
+  electionId String            @unique @db.Uuid
+  election   Election          @relation(fields: [electionId], references: [id])
+  openAt     DateTime
+  closeAt    DateTime
+  state      PollScheduleState
+  pausedAt   DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// voter-registration unit — Online registration, vote-cast status & windows
+// (added by unit `voter-registration`, Phase 3; references the foundation
+// shared kernel `Voter` / `District`. data-model.md — OnlineRegistration,
+// VoteCastStatus, RegistrationWindow.)
+// ---------------------------------------------------------------------------
+
+/// Online registration lifecycle — a single terminal fact once created.
+enum RegistrationStatus {
+  REGISTERED
+}
+
+/// Channel a vote cast was recorded through (hybrid model).
+enum VoteChannel {
+  ONLINE
+  BOOTH
+}
+
+/// VoteCastStatus state machine
+/// (PENDING_RECONCILIATION → CONFIRMED | RECONCILED | DUPLICATE_DETECTED).
+enum VoteCastState {
+  PENDING_RECONCILIATION
+  CONFIRMED
+  RECONCILED
+  DUPLICATE_DETECTED
+}
+
+/// A voter's advance online registration for an election (US-002). At most one
+/// registration per (voter, election) — DB-enforced unique. `districtCode` is a
+/// snapshot taken at registration time; `confirmationRef` is issued to the voter.
+model OnlineRegistration {
+  id              String             @id @default(uuid()) @db.Uuid
+  voterId         String             @db.Uuid
+  voter           Voter              @relation(fields: [voterId], references: [id])
+  electionId      String             @db.Uuid
+  status          RegistrationStatus
+  districtCode    String
+  district        District           @relation(fields: [districtCode], references: [code])
+  confirmationRef String
+  registeredAt    DateTime           @default(now())
+
+  @@unique([voterId, electionId])
+  @@index([electionId])
+}
+
+/// A voter's vote-cast status in an election and its reconciliation lifecycle
+/// (US-003 / US-004). The `unique(voterId, electionId)` constraint is the source
+/// of truth for the "one person, one vote" invariant (D3-6, P-VR1). `voteToken`
+/// is an idempotency key — unique when present (multiple NULLs allowed).
+model VoteCastStatus {
+  id           String        @id @default(uuid()) @db.Uuid
+  voterId      String        @db.Uuid
+  voter        Voter         @relation(fields: [voterId], references: [id])
+  electionId   String        @db.Uuid
+  channel      VoteChannel
+  state        VoteCastState
+  voteToken    String?       @unique
+  recordedAt   DateTime      @default(now())
+  reconciledAt DateTime?
+
+  @@unique([voterId, electionId])
+  @@index([state])
+}
+
+/// The online-registration window for an election (D3-8). One per election.
+/// `isOpen(now) = opensAt ≤ now < closesAt` (enforced in the domain VO).
+model RegistrationWindow {
+  id         String   @id @default(uuid()) @db.Uuid
+  electionId String   @unique @db.Uuid
+  opensAt    DateTime
+  closesAt   DateTime
+}
+
+// ---------------------------------------------------------------------------
+// ballot-voting unit — Ballot session, voting receipt & transient sealed ballot
+// (added by unit `ballot-voting`, Phase 3; references the foundation shared
+// kernel `Voter` / `District`. data-model.md — BallotSession, VotingReceipt,
+// SealedBallot.)
+// ---------------------------------------------------------------------------
+
+/// BallotSession state machine (DRAFT → CONFIRMED; CONFIRMED terminal/immutable).
+enum BallotSessionStatus {
+  DRAFT
+  CONFIRMED
+}
+
+/// A voter's voting round for one election (US-007/008). The
+/// `unique(voterId, electionId)` constraint enforces one session per
+/// (voter, election) — the online-channel double-vote guard (D3-8). `districtCode`
+/// is a snapshot taken when the session is created. DRAFT → CONFIRMED only;
+/// CONFIRMED is terminal and immutable (P-BV2).
+model BallotSession {
+  id           String              @id @default(uuid()) @db.Uuid
+  voterId      String              @db.Uuid
+  voter        Voter               @relation(fields: [voterId], references: [id])
+  electionId   String              @db.Uuid
+  districtCode String
+  district     District            @relation(fields: [districtCode], references: [code])
+  status       BallotSessionStatus
+  createdAt    DateTime            @default(now())
+  confirmedAt  DateTime?
+  receipt      VotingReceipt?
+
+  @@unique([voterId, electionId])
+  @@index([status])
+}
+
+/// Proof-of-voting for a confirmed ballot (US-009). SECRECY (P-BV3): holds only
+/// an opaque `trackingId` and the confirmation instant — never any ballot
+/// content. 1:1 with its BallotSession (unique FK).
+model VotingReceipt {
+  id              String        @id @default(uuid()) @db.Uuid
+  ballotSessionId String        @unique @db.Uuid
+  ballotSession   BallotSession @relation(fields: [ballotSessionId], references: [id])
+  trackingId      String        @unique
+  confirmedAt     DateTime
+}
+
+/// Transient staging for a confirmed ballot's selections, awaiting vote-crypto
+/// encryption (D3-5). NOT durable vote storage — vote-crypto consumes the seal
+/// then deletes the row. `payload` carries the sealed selections (replaced by
+/// client-side E2E ciphertext when vote-crypto is built). One per session.
+model SealedBallot {
+  id              String   @id @default(uuid()) @db.Uuid
+  ballotSessionId String   @unique @db.Uuid
+  payload         Json
+  createdAt       DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// vote-crypto unit — Encrypted votes & tamper-evident immutable log
+// (added by unit `vote-crypto`, Phase 4. data-model.md — EncryptedVote,
+// ImmutableLogEntry, LogCheckpoint.)
+//
+// CRITICAL — UNLINKABILITY (US-012.1 / P-VC1): NONE of these models stores a
+// voterId, nationalIdHash, ballotSessionId, or any FK to Voter / BallotSession.
+// The only locator for an encrypted vote is its opaque, anonymous `voteToken`;
+// `districtCode` is a bare string snapshot (per-district tally key — an accepted
+// quasi-identifier, 50 districts), NOT a relation to District. This decoupling
+// is the schema-level guard for system unlinkability and is gated in review.
+// ---------------------------------------------------------------------------
+
+/// A single encrypted ballot, stored WITHOUT any link to the voter (US-011 /
+/// US-012). `voteToken` is the opaque, anonymous locator AND the idempotency key
+/// (unique). `ciphertext` holds the exponential-ElGamal ciphertexts (governor +
+/// council[]); `proof` holds the Chaum-Pedersen well-formedness NIZKs. Written
+/// atomically with its ImmutableLogEntry. Immutable after insert. NO identity
+/// column / FK by design (P-VC1).
+model EncryptedVote {
+  id           String   @id @default(uuid()) @db.Uuid
+  voteToken    String   @unique
+  electionId   String   @db.Uuid
+  districtCode String
+  ciphertext   Json
+  proof        Json
+  submittedAt  DateTime @default(now())
+
+  @@index([electionId, districtCode])
+}
+
+/// One link in the append-only, tamper-evident encrypted-vote log (US-011.3).
+/// `sequence` is the strictly-increasing ordering key; `leafHash` =
+/// hash(voteToken + ciphertext + proof); `entryHash` = hash(prevHash + leafHash)
+/// chains to the predecessor. APPEND-ONLY — UPDATE/DELETE are rejected at the
+/// database level by a trigger (mirrors the foundation AuditEntry guard).
+model ImmutableLogEntry {
+  sequence  BigInt   @id @default(autoincrement())
+  voteToken String   @unique
+  leafHash  String
+  prevHash  String
+  entryHash String
+  createdAt DateTime @default(now())
+}
+
+/// A published Merkle-root checkpoint over the encrypted-vote log (US-011.3,
+/// bulletin-board foundation). `merkleRoot` is the root over all leaf hashes up
+/// to (and including) `upToSequence`. APPEND-ONLY — UPDATE/DELETE are rejected at
+/// the database level by a trigger (mirrors the foundation AuditEntry guard).
+model LogCheckpoint {
+  id           String   @id @default(uuid()) @db.Uuid
+  electionId   String   @db.Uuid
+  upToSequence BigInt
+  merkleRoot   String
+  publishedAt  DateTime @default(now())
+
+  @@index([electionId, upToSequence])
+}
+
+// ---------------------------------------------------------------------------
+// counting-results unit — tally sessions, key-share submissions, results &
+// threshold key material
+// (added by unit `counting-results`, Phase 4. data-model.md — TallySession,
+// KeyShareSubmission, TallyResult, DistrictResult, ElectionThresholdKey.)
+//
+// IDENTITY-FREE: none of these models stores a voterId / nationalIdHash / FK to
+// Voter. Encrypted votes are read through vote-crypto's identity-free
+// `EncryptedVoteReaderPort`; counting-results only persists aggregate results,
+// trustee partial decryptions, and the (no-single-secret) threshold key.
+// `electionId` / `districtCode` are bare string snapshots (no cross-unit FK).
+// ---------------------------------------------------------------------------
+
+/// Lifecycle of a counting round (US-013). Monotonic:
+/// READY → COLLECTING_SHARES → DECRYPTED → PUBLISHED (PUBLISHED terminal). The
+/// domain `TallySession` aggregate is mapped here via PrismaTallyResultRepository.
+enum TallySessionState {
+  READY
+  COLLECTING_SHARES
+  DECRYPTED
+  PUBLISHED
+}
+
+/// One election's counting round (US-013). `threshold` = k (minimum partials),
+/// `trusteeCount` = n. `merkleRoot` snapshots the encrypted-vote log at tally
+/// time. One per election (unique). The DECRYPTED transition + result rows are
+/// written atomically in one unit of work (saveDecryptedResults).
+model TallySession {
+  id           String            @id @default(uuid()) @db.Uuid
+  electionId   String            @unique @db.Uuid
+  state        TallySessionState
+  threshold    Int
+  trusteeCount Int
+  merkleRoot   String?
+  createdAt    DateTime          @default(now())
+  decryptedAt  DateTime?
+  publishedAt  DateTime?
+
+  @@index([state])
+}
+
+/// A trustee's verifiable partial decryptions for an election (US-013.2).
+/// `partialPayload` holds the per-aggregated-column partial decryptions (point
+/// hex) + DLEQ proofs (JSON). IDEMPOTENT per trustee: `unique(electionId,
+/// trusteeId)` makes a replayed submission a no-op (insert-or-ignore — the
+/// distinct-trustee count never double-advances toward the threshold).
+model KeyShareSubmission {
+  id             String   @id @default(uuid()) @db.Uuid
+  electionId     String   @db.Uuid
+  trusteeId      String
+  partialPayload Json
+  submittedAt    DateTime @default(now())
+
+  @@unique([electionId, trusteeId])
+  @@index([electionId])
+}
+
+/// The decrypted citywide GOVERNOR (ผู้ว่าฯ) tally + turnout / no-vote +
+/// universal-verifiability transcript (US-014). `governorCounts` is a JSON map
+/// of opaque candidateId → integer total; `transcript` carries the merkle root,
+/// per-trustee DLEQ proofs, and metadata. One per election (unique). APPEND-ONLY
+/// after publish — UPDATE/DELETE are rejected by a trigger once the owning
+/// TallySession is PUBLISHED (mirrors the foundation AuditEntry guard).
+model TallyResult {
+  id             String   @id @default(uuid()) @db.Uuid
+  electionId     String   @unique @db.Uuid
+  governorCounts Json
+  turnout        Int
+  noVoteGovernor Int
+  transcript     Json
+  publishedAt    DateTime @default(now())
+}
+
+/// The decrypted COUNCIL (สก.) tally for one district (US-014). `councilCounts`
+/// is a JSON map of opaque candidateId → integer total. One per
+/// (election, district) — unique. APPEND-ONLY after publish — UPDATE/DELETE are
+/// rejected by a trigger once the owning TallySession is PUBLISHED.
+model DistrictResult {
+  id            String @id @default(uuid()) @db.Uuid
+  electionId    String @db.Uuid
+  districtCode  String
+  councilCounts Json
+  noVoteCouncil Int
+
+  @@unique([electionId, districtCode])
+  @@index([electionId])
+}
+
+/// Threshold key material for an election (D3-3, interim trusted-dealer). Stores
+/// the PUBLISHED public key (`publicKeyHex`, consumed by vote-crypto), the
+/// k-of-n parameters, and each trustee share's PUBLIC point (`sharePublics`:
+/// index → compressed-hex `s_i·G`, non-secret — the DLEQ verification keys). The
+/// per-trustee SECRET shares are stored in `encryptedShares` ENCRYPTED AT REST
+/// (KMS envelope via the foundation CryptoService); the full secret `sk` is
+/// NEVER persisted. One per election (unique).
+model ElectionThresholdKey {
+  id              String   @id @default(uuid()) @db.Uuid
+  electionId      String   @unique @db.Uuid
+  publicKeyHex    String
+  threshold       Int
+  trusteeCount    Int
+  sharePublics    Json
+  encryptedShares Json
+  createdAt       DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// public-dashboard unit — public results read model (projection)
+// (added by unit `public-dashboard`, Phase 3. data-model.md — DashboardResults.)
+//
+// READ MODEL / PROJECTION ONLY: a denormalized, identity-free public snapshot of
+// an election's published count, built from counting-results' provided
+// `ResultsQueryPort` on `counting.results.published`. NOT the source of truth
+// (counting-results owns the count); stores NO PII / ballot content / voteToken.
+// One row per electionId (unique) — upserted idempotently (P-PD3). NOT
+// append-only (it is a refreshable projection, not evidence — no trigger).
+// ---------------------------------------------------------------------------
+
+/// Public dashboard results projection (US-022). `snapshot` is the projected,
+/// identity-free PublicResultsView (governor + districts[] + turnout + noVote +
+/// verification.merkleRoot + publishedAt + lastUpdatedAt) produced by the domain
+/// PublicResultsProjector whitelist. One per election (unique). Upserted
+/// idempotently on `counting.results.published`; no row exists until results are
+/// published (fail-closed, D3-8). `sourceVersion` is an optional tag/hash of the
+/// source snapshot (supports idempotency / guards against replaying older data).
+model DashboardResults {
+  id            String    @id @default(uuid()) @db.Uuid
+  electionId    String    @unique @db.Uuid
+  snapshot      Json
+  publishedAt   DateTime?
+  lastUpdatedAt DateTime
+  sourceVersion String?
+}

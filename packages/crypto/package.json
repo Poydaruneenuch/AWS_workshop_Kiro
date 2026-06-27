@@ -1,0 +1,36 @@
+{
+  "name": "@election/crypto",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Crypto primitives + KMS adapter scaffolding (security-critical)",
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "test:cov": "vitest run --coverage --passWithNoTests"
+  },
+  "dependencies": {
+    "@election/shared-types": "workspace:*",
+    "@noble/curves": "1.4.0",
+    "@noble/hashes": "1.4.0"
+  },
+  "devDependencies": {
+    "@election/eslint-config": "workspace:*",
+    "@vitest/coverage-v8": "1.6.0",
+    "fast-check": "3.19.0",
+    "typescript": "5.4.5",
+    "vitest": "1.6.0"
+  }
+}

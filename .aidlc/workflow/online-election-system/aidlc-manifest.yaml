@@ -1,0 +1,442 @@
+version: "2.2"
+feature: "online-election-system"
+language: "th"
+platform: "kiro"
+created: "2026-06-25T00:00:00Z"
+updated: "2026-06-25T00:00:00Z"
+state:
+  status: "active"
+  scope: "new"
+  sharedPhases: ["context", "requirements", "decomposition"]
+  mode: "incremental"
+  foundationSkipped: false
+  implementationMode: null
+  quickPath: false
+artifacts:
+  context:
+    status: "approved"
+    timestamp: "2026-06-25T00:15:00Z"
+    files: [context.md]
+  requirements:
+    status: "approved"
+    timestamp: "2026-06-25T00:35:00Z"
+    files: [requirements.md, personas.md]
+  decomposition:
+    status: "approved"
+    timestamp: "2026-06-25T00:55:00Z"
+    files: [units.md]
+implementation:
+  totalTasks: 32
+  completedTasks: 32
+  currentTask: null
+  currentWave: 5
+context-summary:
+  type: "Greenfield"
+  scope: "new"
+  stack: "Pending D3 decisions"
+  architecture: "Pending D2/D3 decisions"
+  feature: "ระบบเลือกตั้งออนไลน์ (e-Voting) สำหรับผู้ว่าฯ กทม. และ สก. ที่ปลอดภัย โปร่งใส ตรวจสอบได้"
+  impact: "New standalone"
+  complexity: "High"
+  teamSize: "Medium team (4-8)"
+  recommendations: { personas: true, units: true, nfr: true }
+decisions:
+  requirements:
+    mvpScope: "Full product (8 areas), phased delivery — Phase 1 core voting + audit, Phase 2 advanced admin + full dashboard"
+    personas: "All 5 user groups"
+    identityVerification: "Digital ID (ThaiD/NDID) + OTP only (no biometric/liveness)"
+    doubleVotePrevention: "Real-time check with central polling system on election day (needs fallback/resilience criteria)"
+    verifiability: "Individual + Universal verifiability"
+    dashboardPriority: "MVP basic real-time totals; map/comparison/export deferred"
+    complianceStories: "Dedicated security/privacy/compliance stories"
+    performanceTargets: "500k+ concurrent, <5s transaction, 99.99% uptime"
+    teamSize: "Medium team (4-8)"
+  decomposition:
+    decompose: true
+    architecture: "Modular Monolith"
+    strategy: "Domain-Driven"
+    foundationUnit: true
+    unitCount: 8
+    interUnitComm: "Sync API + domain events"
+    devSequence: "foundation -> registration/identity -> voting/crypto -> counting -> admin -> dashboard"
+    deliveryMode: "incremental"
+steering:
+  updatedBy:
+    product: [context, requirements]
+    tech: [context, design]
+    structure: [context, design]
+units:
+  - name: foundation
+    status: "completed"
+    phase: "implement"
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 32
+      completedTasks: 32
+      currentWave: 5
+    completedPhases: [design, tasks, implement]
+    stories: []
+    dependsOn: []
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-25T01:25:00Z"
+        files:
+          - units/foundation/design.md
+          - units/foundation/design/components.md
+          - units/foundation/design/data-model.md
+          - units/foundation/design/api-spec.md
+          - units/foundation/design/integration.md
+          - units/foundation/design/implementation.md
+          - units/foundation/design/testing-strategy.md
+          - units/foundation/design/correctness.md
+          - units/foundation/design/nfr.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-25T01:40:00Z"
+        files: [units/foundation/tasks.md]
+    completedPhases: [design, tasks]
+    decisions:
+      design:
+        backendRuntime: "TypeScript / Node.js"
+        backendFramework: "NestJS"
+        apiPattern: "REST + OpenAPI"
+        database: "PostgreSQL"
+        dataAccess: "Prisma"
+        cachingScaling: "Redis + horizontal auto-scaling + read replicas"
+        authentication: "OAuth 2.0/OIDC (ThaiD/NDID) + JWT session"
+        authorization: "RBAC"
+        frontend: "React + SSR (Next.js)"
+        uiAccessibility: "Headless (Radix/React Aria) + Tailwind, WCAG 2.1 AA"
+        cloudCompute: "AWS ECS/EKS + auto-scaling, multi-AZ"
+        cicdIac: "Deferred (no CI/CD now; AWS CDK later)"
+        repoStrategy: "Monorepo (pnpm workspaces / Turborepo)"
+        configSecrets: "AWS Secrets Manager + Parameter Store"
+        encryption: "At rest + in transit (TLS) + KMS"
+        testingCorrectness: "Vitest + Testcontainers + Playwright + fast-check (property-based)"
+      tasks:
+        breakdown: "By component/layer (Clean Architecture)"
+        approach: "Hybrid (TDD critical logic + test-after scaffolding)"
+        externalDepStrategy: "ACL port + mock/stub adapters"
+        testingScope: "Unit + Integration + PBT + E2E smoke"
+        granularity: "Single-concern ~1-2 days"
+        parallelExecution: "Waves (scaffold sequential, adapters parallel)"
+        infraDeploy: "Local dev infra + DB migration; IaC/CI-CD deferred"
+  - name: voter-registration
+    status: "completed"
+    phase: "implement"
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 16
+      completedTasks: 16
+      currentWave: null
+    stories: [US-001, US-002, US-003, US-004]
+    dependsOn: [foundation]
+    completedPhases: [design, tasks, implement]
+    decisions:
+      design:
+        externalAdapter: "Stub/mock ACL adapter implementing domain port + contract test (swap to real later)"
+        eligibilityCache: "Cache non-PII result (eligible + districtCode) in Redis, short TTL (~10min), keyed by nationalIdHash"
+        doubleVoteTimeout: "2s timeout on Central Polling sync call before fallback"
+        voteCastStateModel: "State machine PENDING_RECONCILIATION -> CONFIRMED/RECONCILED/DUPLICATE_DETECTED (+channel, timestamps)"
+        reconcileTrigger: "Scheduled background job (Redis leader-lock) + manual override by EC_ADMIN"
+        doubleVoteGuarantee: "DB unique(voterId, electionId) as source of truth + idempotent MarkVoteCast (insert-or-ignore)"
+        voterProvisioning: "Upsert shared-kernel Voter by nationalIdHash on first successful eligibility check"
+        registrationWindowSource: "Stored in voter-registration's own table; on-request time check"
+        voteSubmittedConsumer: "Idempotent event handler now (key=voteToken) via foundation EventBus; no-op safe until vote-crypto exists"
+        correctnessPbt: "3 fast-check properties: P-VR1 double-vote prevention, P-VR2 reconciliation idempotency, P-VR3 window enforcement"
+      tasks:
+        approach: "Hybrid (TDD for pure domain P-VR1/P-VR2/P-VR3 + test-after adapters/controller)"
+        testingScope: "Unit + PBT + Integration (Testcontainers Postgres+Redis) + contract test (ACL stub) + E2E smoke"
+        breakdown: "By Clean Architecture layer (domain → application → infrastructure → interface)"
+        migration: "Prisma migration (3 entities + enums + unique constraints) within infrastructure phase"
+        externalIntegration: "Stub adapter implementing port + contract test; fallback/timeout tested via stub delay/error"
+        parallelExecution: "Waves by layer; independent adapters (stub ACL/repos/cache/scheduler/event handler) parallel"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-26T04:05:00Z"
+        files:
+          - units/voter-registration/design.md
+          - units/voter-registration/design/components.md
+          - units/voter-registration/design/data-model.md
+          - units/voter-registration/design/api-spec.md
+          - units/voter-registration/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-26T04:12:00Z"
+        files: [units/voter-registration/tasks.md]
+  - name: identity-auth
+    status: "completed"
+    phase: "implement"
+    stories: [US-005, US-006]
+    dependsOn: [foundation]
+    completedPhases: [design, tasks, implement]
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 12
+      completedTasks: 12
+      currentWave: 4
+    decisions:
+      design:
+        oidcFlow: "Authorization Code + PKCE"
+        otpStorage: "Redis, TTL ~5min"
+        lockoutPolicy: "5 fails -> lock 15min (sliding)"
+        lockoutStorage: "Redis (atomic incr + TTL) + audit event"
+        sessionJwtLifetime: "~15min, no refresh"
+        stepUpScope: "Once per session before voting"
+        pbtProperties: "Lockout monotonicity + OTP single-use"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-25T02:55:00Z"
+        files:
+          - units/identity-auth/design.md
+          - units/identity-auth/design/components.md
+          - units/identity-auth/design/data-model.md
+          - units/identity-auth/design/api-spec.md
+          - units/identity-auth/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-25T03:05:00Z"
+        files: [units/identity-auth/tasks.md]
+  - name: ballot-voting
+    status: "completed"
+    phase: "implement"
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 15
+      completedTasks: 15
+      currentWave: null
+    stories: [US-007, US-008, US-009, US-010]
+    dependsOn: [foundation, identity-auth, election-admin]
+    completedPhases: [design, tasks, implement]
+    decisions:
+      design:
+        accessGating: "Session JWT via foundation AuthGuard (role VOTER); voter.otp.verified for audit/binding only"
+        draftStorage: "Redis ephemeral keyed by ballotSessionId, TTL ~15min"
+        configDataSource: "election-admin ElectionConfigQueryPort (getCandidates + getPollStatus), in-process sync"
+        pollWindowEnforcement: "Check isVotingOpen at LoadBallot AND re-check at ConfirmBallot"
+        cryptoHandoff: "Provided BallotConfirmationConsumerPort (vote-crypto later, stub no-op now) + publish voting.ballot.confirmed (no choices); sealed selections temporary pending pickup"
+        receipt: "Opaque TrackingIdentifier + confirmedAt only; no ballot choices (secrecy)"
+        selectionRules: "Pure rule — GOVERNOR <=1, COUNCIL <= District.seatCount; NoVoteOption mutually-exclusive"
+        persistence: "Postgres BallotSession (DRAFT->CONFIRMED) + VotingReceipt; SealedBallot transient pending vote-crypto"
+        correctnessPbt: "3 fast-check properties: P-BV1 selection validity, P-BV2 confirm immutability, P-BV3 receipt secrecy"
+      tasks:
+        approach: "Hybrid (TDD for pure domain P-BV1/P-BV2/P-BV3 + test-after adapters/controller)"
+        testingScope: "Unit + PBT + Integration (Testcontainers Postgres+Redis) + E2E smoke"
+        breakdown: "By Clean Architecture layer (domain → application → infrastructure → interface)"
+        migration: "Prisma migration (3 entities + enum + unique constraints) within infrastructure phase"
+        crossUnit: "Consume ELECTION_CONFIG_QUERY token; vote-crypto handoff via provided port + Noop stub"
+        parallelExecution: "Waves by layer; independent adapters (Redis draft/Prisma repos/crypto stub) parallel"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-26T07:40:00Z"
+        files:
+          - units/ballot-voting/design.md
+          - units/ballot-voting/design/components.md
+          - units/ballot-voting/design/data-model.md
+          - units/ballot-voting/design/api-spec.md
+          - units/ballot-voting/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-26T07:50:00Z"
+        files: [units/ballot-voting/tasks.md]
+    codeReview:
+      status: "fixes-applied"
+      timestamp: "2026-06-26T08:55:00Z"
+      findings:
+        - id: "fix-2-district-from-client"
+          severity: "high"
+          area: "security/integrity"
+          resolution: "District derived solely from authenticated Voter row; removed client-controllable ?districtCode= fallback (fail-closed -> 404)"
+        - id: "fix-1-concurrent-double-confirm"
+          severity: "medium"
+          area: "concurrency"
+          resolution: "Receipt insert-or-ignore on unique(ballotSessionId) as the confirm gate; racing loser replays winner receipt idempotently (no double seal/handoff/publish, no duplicate-key 500)"
+      verification: "typecheck PASS, lint PASS, unit 65 (incl. concurrent-gate test), integration 12/12, build PASS, API reboot clean (routes guarded 401, health 200)"
+  - name: vote-crypto
+    status: "completed"
+    phase: "implement"
+    completedPhases: [design, tasks, implement]
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 16
+      completedTasks: 16
+      currentWave: 5
+    stories: [US-011, US-012]
+    dependsOn: [foundation, ballot-voting]
+    decisions:
+      design:
+        encryptionScheme: "Exponential ElGamal on elliptic curve (additively homomorphic + threshold-decryption ready)"
+        e2eBoundary: "True client-side E2E — browser encrypts with election public key; server never sees plaintext; replaces server-side sealing"
+        cryptoLibrary: "@noble/curves + @noble/hashes (pure TS, audited, browser+Node) in packages/crypto"
+        unlinkability: "Anonymous VoteToken + strict store separation (EncryptedVote has no voterId/FK; vote-status in voter-registration; no token<->voter mapping persisted)"
+        immutableLog: "Append-only table + hash chain + per-batch Merkle root (tamper-evidence + inclusion proof for US-015)"
+        wellFormednessProof: "NIZK proof (disjunctive Chaum-Pedersen) generated client-side; verified before append"
+        submissionIdempotency: "Opaque random VoteToken + DB unique constraint + idempotent SubmitEncryptedVote (insert-or-ignore)"
+        keyProvisioning: "ElectionKeyProviderPort (provided) — counting-results/admin implement later; dev stub keypair + contract test now; client fetches public key via endpoint"
+        ballotHandoff: "vote-crypto implements BallotConfirmationConsumerPort (replaces Noop); persist EncryptedVote -> ballot-voting deletes SealedBallot -> publish crypto.vote.submitted"
+        correctnessPbt: "4 fast-check properties: P-VC1 unlinkability, P-VC2 immutable-log integrity, P-VC3 encryption round-trip & no-plaintext-leak, P-VC4 ZK proof soundness/completeness"
+        testingScope: "Hybrid TDD (pure crypto domain P-VC1..P-VC4) + test-after adapters/controller; Unit + PBT + Integration (Testcontainers Postgres) + contract test (ports) + E2E smoke"
+      tasks:
+        breakdown: "By Clean Architecture layer (packages/crypto -> domain -> application -> infrastructure -> interface)"
+        approach: "Hybrid TDD (TDD crypto primitives + pure domain P-VC1..P-VC4 + test-after adapters/controller)"
+        priority: "Crypto primitives (packages/crypto) first -> domain -> application -> infrastructure -> interface"
+        externalDepStrategy: "Stub/mock adapter + contract test (StubElectionKeyProvider; provide EncryptedVoteReaderPort; implement BallotConfirmationConsumerPort); swap to real when counting-results ready"
+        ballotHandoff: "Dedicated coordination task — VoteCryptoBallotConfirmationConsumer + extend ballot-voting confirm DTO/flow backward-compatibly + end-to-end integration test"
+        testingScope: "Unit + PBT (P-VC1..P-VC4) + Integration (Testcontainers Postgres) + contract test (ports) + E2E smoke"
+        migration: "Prisma migration (3 entities + enums) + DB trigger/permission enforcing append-only (ImmutableLogEntry/LogCheckpoint) in infrastructure phase + integration test verifying UPDATE/DELETE rejected"
+        parallelExecution: "Waves by layer (crypto primitives + schema/migration first, adapters parallel, interface + E2E last)"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-26T09:30:00Z"
+        files:
+          - units/vote-crypto/design.md
+          - units/vote-crypto/design/components.md
+          - units/vote-crypto/design/data-model.md
+          - units/vote-crypto/design/api-spec.md
+          - units/vote-crypto/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-26T09:45:00Z"
+        files: [units/vote-crypto/tasks.md]
+    codeReview:
+      status: "acknowledged"
+      timestamp: "2026-06-26T10:45:00Z"
+      files: [units/vote-crypto/code-review.md]
+      findings:
+        critical: 0
+        major: 4
+        minor: 2
+        suggestions: 2
+      summary: "Strong, secure, well-tested in-scope implementation (no critical/blocking bugs). 4 Major are scalability/forward-compat: MJ-1 outbox not atomic with append; MJ-2 global advisory lock serializes all vote writes (vs 500k NFR); MJ-3 interim encoding breaks homomorphic tally for counting-results; MJ-4 receipt trackingId != voteToken so US-015 not wired end-to-end."
+  - name: counting-results
+    status: "completed"
+    phase: "implement"
+    completedPhases: [design, tasks, implement]
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 18
+      completedTasks: 18
+      currentWave: 5
+    stories: [US-013, US-014, US-015]
+    dependsOn: [foundation, vote-crypto, election-admin]
+    decisions:
+      design:
+        thresholdScheme: "Shamir secret sharing (k-of-n) + partial decryption + Lagrange combination on ElGamal sk; per-trustee DLEQ proof"
+        tallyMethod: "Homomorphic tally — coordinate vote-crypto to per-candidate 0/1 indicator-vector (fixes MJ-3); combine ciphertext homomorphically then threshold-decrypt per-candidate totals only"
+        keyGeneration: "Trusted-dealer Shamir split (interim) — counting-results owns key lifecycle + implements ElectionKeyProviderPort replacing vote-crypto StubElectionKeyProvider (upgrade to DKG later)"
+        trigger: "Subscribe admin.poll.closed (idempotent) -> TallySession READY + fail-closed getPollStatus guard before every decrypt (no-decrypt-before-close US-013.1)"
+        keyShareSubmission: "REST (RBAC EC_ADMIN/TRUSTEE) partial decryption + DLEQ proof per trustee; verify DLEQ before accept; store Postgres encrypted at rest (KMS); combine on threshold"
+        resultsModel: "TallyResult + DistrictResult (50) + per-candidate VoteCount + NoVote + turnout; publish counting.results.published; Postgres append-only after publish"
+        universalVerifiability: "Publish decryption transcript: per-trustee DLEQ proofs + encrypted-vote-log Merkle root + tally proof"
+        individualVerifiability: "Receipt locator = vote-crypto voteToken (fixes MJ-4); VerifyVoteInclusion via vote-crypto Merkle inclusion proof + counted confirmation; unlinkability preserved"
+        encryptedVoteSource: "vote-crypto EncryptedVoteReaderPort (sync in-process): listEncryptedVotes + getMerkleRoot"
+        correctnessPbt: "4 properties: P-CR1 threshold, P-CR2 tally correctness, P-CR3 no-decrypt-before-close, P-CR4 verification soundness"
+        testingScope: "Hybrid TDD (threshold crypto + tally domain) + test-after adapters/controller; Unit + PBT + Integration (Testcontainers Postgres) + contract test + E2E smoke"
+        crossUnitCoordination: "Requires vote-crypto changes: indicator-vector encoding (MJ-3), cede ElectionKeyProviderPort to counting-results, receipt trackingId=voteToken (MJ-4). Schedule in tasks phase."
+      tasks:
+        breakdown: "By Clean Architecture layer (packages/crypto -> domain -> application -> infrastructure -> interface)"
+        approach: "Hybrid TDD (threshold crypto + tally domain P-CR1..P-CR4 + test-after adapters/controller)"
+        priority: "Threshold crypto primitives (Shamir + partial decrypt + DLEQ + scaled discrete-log) first"
+        crossUnitCoordination: "Separate backward-compatible tasks: vote-crypto indicator-vector encoding (MJ-3), return voteToken->ballot-voting trackingId (MJ-4), wire counting-results ElectionKeyProvider replacing stub at app root; cross-unit integration tests"
+        sourceTriggerIntegration: "Bind vote-crypto ENCRYPTED_VOTE_READER + inclusion-proof + ElectionConfigQuery (poll guard) + subscribe admin.poll.closed (idempotent); contract tests"
+        testingScope: "Unit + PBT (P-CR1..P-CR4) + Integration (Testcontainers Postgres) + contract test (reader/config/poll/keyProvider) + E2E smoke"
+        migration: "Prisma migration (5 entities + enums) + DB trigger append-only TallyResult/DistrictResult after publish + integration test (UPDATE/DELETE rejected); key shares KMS-encrypted at rest"
+        parallelExecution: "Waves by layer (threshold crypto + schema first, adapters parallel, interface + coordination + E2E last)"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-26T11:10:00Z"
+        files:
+          - units/counting-results/design.md
+          - units/counting-results/design/components.md
+          - units/counting-results/design/data-model.md
+          - units/counting-results/design/api-spec.md
+          - units/counting-results/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-26T11:25:00Z"
+        files: [units/counting-results/tasks.md]
+  - name: election-admin
+    status: "completed"
+    phase: "implement"
+    stories: [US-019, US-020, US-021]
+    dependsOn: [foundation]
+    completedPhases: [design, tasks, implement]
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 15
+      completedTasks: 15
+      currentWave: 4
+    decisions:
+      design:
+        pollEnforcement: "On-request time check + scheduled job events"
+        electionStorage: "Prisma: Election, Candidate, PollSchedule (refs District)"
+        monitorTransport: "Server-Sent Events (SSE)"
+        metricsSource: "Subscribe domain events -> aggregate in Redis -> push SSE"
+        emergencyControls: "PollSchedule state (PAUSED/extended) + events"
+        pbtProperties: "Poll-window enforcement + schedule extension monotonicity"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-25T04:00:00Z"
+        files:
+          - units/election-admin/design.md
+          - units/election-admin/design/components.md
+          - units/election-admin/design/data-model.md
+          - units/election-admin/design/api-spec.md
+          - units/election-admin/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-25T04:10:00Z"
+        files: [units/election-admin/tasks.md]
+  - name: public-dashboard
+    status: "completed"
+    phase: "implement"
+    completedPhases: [design, tasks, implement]
+    implementationMode: "autonomous"
+    implementation:
+      totalTasks: 11
+      completedTasks: 11
+      currentWave: 5
+    stories: [US-022, US-023, US-024]
+    dependsOn: [foundation, counting-results]
+    decisions:
+      design:
+        mvpScope: "US-022 only (real-time public results + turnout); US-023 map/compare + US-024 export deferred to Phase 2 (design for extensibility)"
+        deliverable: "Backend public read API (apps/api) + Next.js public SSR page (apps/web), WCAG 2.1 AA"
+        resultsSource: "Subscribe counting.results.published (idempotent) -> pull counting-results ResultsQueryPort -> durable projection (Postgres DashboardResults) + Redis cache-aside"
+        turnoutSource: "From PublishedResultsView (post-publish); live mid-day turnout deferred to Phase 2"
+        realtimeTransport: "Server-Sent Events (SSE), mirroring election-admin monitor"
+        readScalability: "Redis cache-aside + invalidate on publish + HTTP Cache-Control headers (CDN/edge cacheable)"
+        endpointShape: "GET /api/v1/dashboard/{electionId}/results + GET /api/v1/dashboard/{electionId}/stream (SSE)"
+        consistencyModel: "Eventually consistent; expose publishedAt/lastUpdatedAt; unpublished -> not shown (fail-closed)"
+        privacy: "Identity-free aggregates + verification refs only via whitelist; no PII/ballot content/voteToken (PDPA + ballot secrecy)"
+        correctnessPbt: "3 properties: P-PD1 projection fidelity, P-PD2 public-payload secrecy, P-PD3 refresh/consumer idempotency"
+      tasks:
+        breakdown: "By Clean Architecture layer (domain → application → infrastructure → interface → web)"
+        approach: "Hybrid TDD (TDD pure domain P-PD1/P-PD2 + idempotency P-PD3; test-after adapters/controller/web)"
+        testingScope: "Unit + PBT (P-PD1/P-PD2/P-PD3) + Integration (Testcontainers Postgres+Redis) + E2E smoke (Playwright) + web a11y smoke (axe)"
+        crossUnitIntegration: "Binding over counting-results RESULTS_QUERY_PORT + contract test; subscribe counting.results.published idempotent (ProcessedEventRegistry) + behaviour test"
+        frontend: "Next.js SSR public page + SSE client + a11y (WCAG 2.1 AA), built after API"
+        granularity: "Single-concern ~1-2 days"
+        parallelExecution: "Waves by layer (schema/scaffold first, adapters parallel, interface+web+E2E last)"
+        migration: "Prisma migration (1 table DashboardResults + unique(electionId)) within infrastructure phase + integration test"
+    artifacts:
+      design:
+        status: "approved"
+        timestamp: "2026-06-27T01:45:00Z"
+        files:
+          - units/public-dashboard/design.md
+          - units/public-dashboard/design/components.md
+          - units/public-dashboard/design/data-model.md
+          - units/public-dashboard/design/api-spec.md
+          - units/public-dashboard/design/correctness.md
+      tasks:
+        status: "approved"
+        timestamp: "2026-06-27T01:55:00Z"
+        files: [units/public-dashboard/tasks.md]

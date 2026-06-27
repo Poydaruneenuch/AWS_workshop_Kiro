@@ -1,0 +1,2 @@
+# Shared property-based test suites (fast-check) — crypto/counting/audit invariants.
+# Files: *.properties.spec.ts (run via `pnpm test:pbt`).

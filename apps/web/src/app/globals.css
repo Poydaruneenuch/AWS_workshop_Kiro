@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design tokens — WCAG 2.1 AA oriented.
+ *
+ * Colours are expressed as space-separated HSL channels so Tailwind can apply
+ * an alpha value (`hsl(var(--token) / <alpha-value>)`). Every foreground/
+ * background pairing below targets a contrast ratio >= 4.5:1 (normal text) or
+ * >= 3:1 (large text / UI components), per WCAG 1.4.3 / 1.4.11.
+ */
+:root {
+  --color-background: 0 0% 100%; /* white */
+  --color-foreground: 222 47% 11%; /* near-black slate — ~16:1 on white */
+  --color-surface: 210 40% 98%;
+  --color-muted: 210 40% 96%;
+  --color-muted-foreground: 215 25% 27%; /* ~7:1 on white */
+  --color-border: 214 32% 80%;
+  --color-primary: 222 89% 38%; /* accessible blue — ~6.5:1 on white */
+  --color-primary-foreground: 0 0% 100%;
+  --color-danger: 0 72% 38%; /* ~6:1 on white */
+  --color-danger-foreground: 0 0% 100%;
+  --color-ring: 222 89% 38%;
+
+  --radius: 0.375rem;
+  --font-sans: "IBM Plex Sans Thai", "Sarabun";
+
+  /* Base font-size uses % so it honours the user's browser font-size setting
+     (WCAG 1.4.4 resize text). Layout uses rem throughout. */
+  font-size: 100%;
+}
+
+/* High-contrast preference: strengthen separation and borders. */
+@media (prefers-contrast: more) {
+  :root {
+    --color-foreground: 0 0% 0%;
+    --color-muted-foreground: 0 0% 15%;
+    --color-border: 0 0% 20%;
+    --color-primary: 222 100% 30%;
+    --color-ring: 0 0% 0%;
+  }
+}
+
+/* Forced-colors (Windows High Contrast) — let the OS palette take over but
+   keep focus indicators visible. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 3px solid CanvasText;
+  }
+}
+
+@layer base {
+  * {
+    border-color: hsl(var(--color-border));
+  }
+
+  body {
+    background-color: hsl(var(--color-background));
+    color: hsl(var(--color-foreground));
+    font-family: var(--font-sans), system-ui, sans-serif;
+    /* Comfortable line length & spacing aids readability (WCAG 1.4.8/1.4.12). */
+    line-height: 1.6;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Visible, high-contrast focus indicator for keyboard users (WCAG 2.4.7).
+     Applied globally so every interactive element is keyboard-discoverable. */
+  :focus-visible {
+    outline: 3px solid hsl(var(--color-ring));
+    outline-offset: 2px;
+    border-radius: var(--radius);
+  }
+
+  /* Respect reduced-motion preference (WCAG 2.3.3). */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /*
+   * Skip link — visually hidden until focused, then pinned to the top-left so
+   * keyboard/screen-reader users can jump straight to main content (WCAG 2.4.1).
+   */
+  .skip-link {
+    position: absolute;
+    left: 0.5rem;
+    top: -100%;
+    z-index: 50;
+    padding: 0.75rem 1rem;
+    background-color: hsl(var(--color-primary));
+    color: hsl(var(--color-primary-foreground));
+    border-radius: var(--radius);
+    font-weight: 600;
+    transition: top 0.15s ease-in-out;
+  }
+
+  .skip-link:focus {
+    top: 0.5rem;
+  }
+}
